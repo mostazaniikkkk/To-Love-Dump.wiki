@@ -1,0 +1,977 @@
+__NOTOC__
+= CAT File Format — Specification =
+Proprietary container format used by ''To Love-Ru Darkness: Battle Ecstasy'' (PS Vita).
+Two variants of the format exist, identified by the <code>version</code> field of the header:
+* '''version=1''' — asset container (GXT, TMD0, TMO0, scene data, name table). Most of this spec describes this variant.
+* '''version=3''' — script container (script/scenario/script_xxx.cat files). Completely different structure; see Section 10.
+All structures are '''little-endian'''.
+----
+== Global structure ==
+{| class="wikitable"
+! Block !! Description
+|-
+| Main Header || 16 bytes, always fixed
+|-
+| Section Info || num_sections × 16 bytes
+|-
+| TOC || (num_sections − 1) × 16 bytes
+|-
+| Section 0 || GXT, TMD0, or scene data
+|-
+| Section 1 .. N−2 || scene data
+|-
+| Section N−1 || name table (last)
+|}
+Key derived values:
+* <code>toc_offset = 16 + num_sections × 16</code>
+* <code>toc_rows = min(num_sections − 1, 4)</code> — capped at 4 for n ≥ 5
+* <code>sect0_start = toc_offset + toc_rows × 16</code>
+----
+== 1. Main Header (offset 0x00, 16 bytes) ==
+{| class="wikitable"
+! Offset !! Type !! Name !! Observed value !! Notes
+|-
+| 0x00 || u32 || version || 1 or 3 || 1 = asset container; 3 = script container (see §10)
+|-
+| 0x04 || u32 || num_sections || 1–5 || Number of sections in the file
+|-
+| 0x08 || u32 || reserved || 0 ||
+|-
+| 0x0C || u32 || toc_offset || variable || <code>16 + num_sections × 16</code> for n ≥ 2; n = 1 observed: 0x40
+|}
+Values of <code>toc_offset</code> and <code>sect0_start</code> per <code>num_sections</code>:
+{| class="wikitable"
+! num_sections !! toc_offset !! toc_rows !! sect0_start !! sect0 contents
+|-
+| 1 (shader) || 0x40 || — || 0x80 || GXP shaders / nested (initLoad.cat)
+|-
+| 2 (scene) || 0x30 || 5 || 0x80 || Scene data (myroom)
+|-
+| 2 (GXT) || 0x30 || 4 / 5 || 0x70 / 0x80 || GXT (font/)
+|-
+| 3 (GXT) || 0x40 || 2 || 0x60 || GXT
+|-
+| 3 (TMO0) || 0x40 || 4 / 5 / 6 || 0x80 / 0x90 / 0xA0 || TMO0 (enemy/)
+|-
+| 4 || 0x50 || 3 || 0x80 || TMD0 or TMO0
+|-
+| 5 || 0x60 || 4 || 0xA0 || TMD0
+|-
+| 6 || 0x70 || 4 || 0xB0 || TMD0 (or raw)
+|}
+'''Universal formula for <code>sect0_start</code> (all values of n):'''
+  sect0_start = toc_offset + TOC_Row1[1]
+<code>TOC_Row1[1]</code> is the second field of the second TOC row (u32 at <code>toc_offset + 20</code>). Equivalent to <code>toc_rows × 16</code>. Always use the TOC, do not compute from n.
+'''For n ≥ 4:''' <code>toc_rows = min(num_sections − 1, 4)</code> (stable formula, no known exceptions).
+Section 0 data begins immediately after the TOC, at <code>sect0_start</code>.
+----
+== 2. Section Info Table (offset 0x10, num_sections × 16 bytes) ==
+Immediately after the Main Header there are <code>num_sections</code> entries of 16 bytes each, describing the global layout of the file. For <code>num_sections = 1</code>, the region [0x20..0x3F] is zero-padded up to <code>toc_offset = 0x40</code>.
+=== Layout for num_sections = 1 (shaders, e.g. shader/initLoad.cat) ===
+Block at [0x10..0x1F] (plus zero padding [0x20..0x3F]):
+{| class="wikitable"
+! Offset !! Type !! Name !! Example (initLoad.cat) !! Notes
+|-
+| 0x10 || u32 || data_size || 0x00023E80 || Total size of data (without header)
+|-
+| 0x14 || u32 || field1 || 0x00000000 || Constant 0
+|-
+| 0x18 || u32 || entry_count || 5 || Number of entries in the section
+|-
+| 0x1C || u32 || padding || 0 ||
+|}
+The TOC at <code>toc_offset = 0x40</code> contains:
+* <code>Row[0]</code> (16 bytes): <code>[0, entry_count, 0, toc_offset]</code>
+* <code>leading_zero</code> (4 bytes): 0
+* <code>offsets[entry_count]</code> (u32[]): offsets '''relative to toc_offset'''
+* <code>sizes[entry_count]</code> (u32[])
+'''Note — nested CATs:''' in initLoad.cat, entries 1 and 2 are full CAT files (version=1, num_sections=1) embedded inside the outer CAT. The extractor must recognize and recursively process these inner CATs (structure verified).
+=== Layout for num_sections = 2 (no GXT/TMD0, e.g. myroom_00.cat) ===
+Block at [0x10..0x2F]:
+{| class="wikitable"
+! Offset !! Type !! Name !! Example (myroom_00) !! Notes
+|-
+| 0x10 || u32 || sect1_start || 0x1580 || Absolute offset to start of section 1
+|-
+| 0x14 || u32 || sect0_size || 0x1550 || <code>sect1_start − toc_offset</code>
+|-
+| 0x18 || u32 || sect1_size || 0x0110 || Size of section 1
+|-
+| 0x1C || u32 || count_scene_items || 9 || Number of items in scene data (TBD)
+|-
+| 0x20 || u32 || count_unk || 11 || (TBD)
+|-
+| 0x24 || u32 || type_table_count || 7 || Number of types in the name table
+|-
+| 0x28 || u32 || unk || 1 || (TBD)
+|-
+| 0x2C || u32 || padding || 0 ||
+|}
+=== Layout for num_sections = 3 (with GXT, e.g. floor_01.cat) ===
+Block at [0x10..0x3F]:
+{| class="wikitable"
+! Offset !! Type !! Name !! Example (floor_01) !! Notes
+|-
+| 0x10 || u32 || sect1_start || 0x000200A0 || Absolute offset to start of section 1
+|-
+| 0x14 || u32 || sect2_start || 0x000230E0 || Absolute offset to start of section 2
+|-
+| 0x18 || u32 || sect0_size || 0x00020060 || <code>sect1_start − sect0_start</code> (*)
+|-
+| 0x1C || u32 || sect1_size || 0x00003040 || <code>sect2_start − sect1_start</code>
+|-
+| 0x20 || u32 || sect2_size || 0x0110 || Name table size
+|-
+| 0x24 || u32 || gxt_tex_count || 1 || Number of textures in the GXT block
+|-
+| 0x28 || u32 || count_scene_items || 9 || (TBD)
+|-
+| 0x2C || u32 || count_unk || 11 || (TBD)
+|-
+| 0x30 || u32 || unk || 1 || (TBD)
+|-
+| 0x34 || u32 || type_table_count || 6 or 7 || Number of entries in the name table
+|-
+| 0x38 || u32 || unk || 1 || (TBD)
+|-
+| 0x3C || u32 || padding || 0 ||
+|}
+(*) <code>sect0_size_field = sect1_start − toc_offset</code> (includes the TOC in the count). Effective sect0 size = <code>sect1_start − sect0_start</code>.
+=== Layout for num_sections = 4 (with TMD0, e.g. floor_06.cat) ===
+Block at [0x10..0x4F]:
+{| class="wikitable"
+! Offset !! Type !! Name !! Example (floor_06) !! Notes
+|-
+| 0x10 || u32 || sect1_start || 0x00158FA0 || Absolute offset to start of section 1
+|-
+| 0x14 || u32 || sect2_start || 0x0039CE60 || Absolute offset to start of section 2
+|-
+| 0x18 || u32 || sect3_start || 0x00BFFEE0 || Absolute offset to start of section 3
+|-
+| 0x1C || u32 || sect0_size || 0x00158F50 || <code>sect1_start − sect0_start</code>
+|-
+| 0x20 || u32 || sect1_size || 0x00243EC0 || <code>sect2_start − sect1_start</code>
+|-
+| 0x24 || u32 || sect2_size || 0x00863080 || <code>sect3_start − sect2_start</code>
+|-
+| 0x28 || u32 || sect3_size || 0x00000250 || Name table size
+|-
+| 0x2C || u32 || padding || 0 ||
+|-
+| 0x30 || u32 || unk || 1 || (TBD)
+|-
+| 0x34 || u32 || count_scene_items || 9 || (TBD)
+|-
+| 0x38 || u32 || count_unk || 11 || (TBD)
+|-
+| 0x3C || u32 || unk2 || 3 || (TBD)
+|-
+| 0x40 || u32 || num_sections_echo || 4 || (TBD — repeats num_sections)
+|-
+| 0x44 || u32 || type_table_count || 10 || Name table entry count (e.g. 17)
+|-
+| 0x48 || u32 || unk3 || 1 || (TBD)
+|-
+| 0x4C || u32 || padding || 0 ||
+|}
+=== Layout for num_sections = 5 (with TMD0, e.g. floor_19.cat) ===
+Block at [0x10..0x5F]:
+{| class="wikitable"
+! Offset !! Type !! Name !! Example (floor_19) !! Notes
+|-
+| 0x10 || u32 || sect1_start || 0x000C9E20 || Absolute offset to start of section 1
+|-
+| 0x14 || u32 || sect2_start || 0x00203EB0 || Absolute offset to start of section 2
+|-
+| 0x18 || u32 || sect3_start || 0x00205E30 || Absolute offset to start of section 3
+|-
+| 0x1C || u32 || sect4_start || 0x004F53F0 || Absolute offset to start of section 4
+|-
+| 0x20 || u32 || sect0_size || 0x000C9DC0 || <code>sect1_start − sect0_start</code>
+|-
+| 0x24 || u32 || sect1_size || 0x0013A090 || <code>sect2_start − sect1_start</code>
+|-
+| 0x28 || u32 || sect2_size || 0x00001F80 || <code>sect3_start − sect2_start</code>
+|-
+| 0x2C || u32 || sect3_size || 0x002EF5C0 || <code>sect4_start − sect3_start</code>
+|-
+| 0x30 || u32 || sect4_size || 0x000002D0 || Name table size
+|-
+| 0x34 || u32 || padding || 0 ||
+|-
+| 0x38 || u32 || unk || 1 || (TBD)
+|-
+| 0x3C || u32 || count_scene_items || 6 || (TBD)
+|-
+| 0x40 || u32 || count_unk || 9 || (TBD)
+|-
+| 0x44 || u32 || count_unk2 || 11 || (TBD)
+|-
+| 0x48 || u32 || unk2 || 5 || (TBD — may echo num_sections)
+|-
+| 0x4C || u32 || unk3 || 6 || (TBD)
+|-
+| 0x50 || u32 || unk4 || 1 || (TBD)
+|-
+| 0x54 || u32 || type_table_count || 9 || (TBD)
+|-
+| 0x58 || u32 || unk5 || 1 || (TBD)
+|-
+| 0x5C || u32 || padding || 0 ||
+|}
+=== Layout for num_sections = 6 (full character, e.g. ch02_rara.cat) ===
+Block at [0x10..0x6F] (96 bytes = 6 rows × 16):
+{| class="wikitable"
+! Offset !! Type !! Name !! Example (ch02_rara) !! Notes
+|-
+| 0x10 || u32 || sect1_start || 0x00032390 || Absolute offset to start of section 1
+|-
+| 0x14 || u32 || sect2_start || 0x0007DA40 || Absolute offset to start of section 2
+|-
+| 0x18 || u32 || sect3_start || 0x000BCE60 || Absolute offset to start of section 3
+|-
+| 0x1C || u32 || sect4_start || 0x000BD350 || Absolute offset to start of section 4
+|-
+| 0x20 || u32 || sect5_start || 0x000BD9C0 || Absolute offset to start of section 5
+|-
+| 0x24 || u32 || sect0_size || 0x00032320 || <code>sect1_start − toc_offset</code>
+|-
+| 0x28 || u32 || sect1_size || 0x0004B6B0 || <code>sect2_start − sect1_start</code>
+|-
+| 0x2C || u32 || sect2_size || 0x0003F420 || <code>sect3_start − sect2_start</code>
+|-
+| 0x30 || u32 || sect3_size || 0x000004F0 || <code>sect4_start − sect3_start</code>
+|-
+| 0x34 || u32 || sect4_size || 0x00000670 || <code>sect5_start − sect4_start</code>
+|-
+| 0x38 || u32 || sect5_size || 0x00000670 || Name table size
+|-
+| 0x3C || u32 || padding || 0 ||
+|-
+| 0x40 || u32 || unk_var || 1 || Varies per character (TBD)
+|-
+| 0x44 || u32 || unk || 2 || (TBD)
+|-
+| 0x48 || u32 || unk || 8 || (TBD)
+|-
+| 0x4C || u32 || count_scene_items || 9 || Constant across all character files
+|-
+| 0x50 || u32 || count_unk || 11 || Constant across all character files
+|-
+| 0x54 || u32 || unk || 4 || (TBD)
+|-
+| 0x58 || u32 || unk || 6 || (TBD)
+|-
+| 0x5C || u32 || unk || 32 || (TBD)
+|-
+| 0x60 || u32 || unk || 2 || (TBD)
+|-
+| 0x64 || u32 || unk || 6 || (TBD)
+|-
+| 0x68 || u32 || unk || 1 || (TBD)
+|-
+| 0x6C || u32 || padding || 0 ||
+|}
+----
+== 3. TOC — Table of Contents (offset = toc_offset) ==
+Starts at <code>toc_offset</code>, has <code>(num_sections − 1)</code> rows of 16 bytes each, and ends at <code>sect0_start = toc_offset + (num_sections − 1) × 16</code>.
+=== n=3 files — universal TOC structure ===
+For '''all''' files with <code>num_sections = 3</code>, section 0 starts where the TOC indicates:
+  sect0_start = toc_offset + TOC_Row1[1]
+Row 0 and Row 1 are always present; additional rows of data may follow before sect0 (for TMO0). Field structure varies by subtype:
+==== GXT (num_sections = 3, toc_rows = 2) ====
+  Row 0:  [0,  gxt_sub_count,  1,  16]
+  Row 1:  [0,  first_GXT_from_toc,  data_end_1,  data_end_2]
+* <code>gxt_sub_count</code> = number of GXT sub-blocks in sect0 (1 for normal files, >1 for multi-GXT)
+* <code>first_GXT_from_toc = 0x20</code> for single-GXT, so <code>sect0_start = toc_offset + 0x20 = 0x60</code>
+* Multi-GXT: <code>first_GXT_from_toc = 0x110</code>, so the first GXT is at <code>toc_offset + 0x110 = 0x150</code>
+* <code>data_end_1</code> = size of the first GXT sub-block
+* <code>sect0_start = toc_offset + TOC_Row1[1]</code>
+When <code>gxt_sub_count == 1</code>, the single GXT is directly at <code>sect0_start</code>. When <code>gxt_sub_count > 1</code>, there is an index block between <code>sect0_start</code> and the first GXT. Index block size = <code>TOC_Row1[1] − (num_sections − 1) × 16</code>.
+==== TMO0 (num_sections = 3, toc_rows variable 4–6, enemy mot.cat files) ====
+  Row 0:  [0,  anim_clip_count,  2,  16]
+  Row 1:  [0,  first_TMO0_from_toc,  data_end_1,  data_end_2]
+  Row 2:  [ clip data continued ]
+  Row 3:  [ clip data continued ]
+  ...
+  Row K:  [ final data, zero padding ]
+  --- sect0 starts here ---
+* <code>anim_clip_count</code> = number of animation clips (observed: 4, 7, 8)
+* <code>first_TMO0_from_toc</code> = offset from <code>toc_offset</code> to the start of the TMO0 block. Examples: 0x40 (toc_rows=4), 0x50 (toc_rows=5), 0x60 (toc_rows=6)
+* <code>sect0_start = toc_offset + TOC_Row1[1]</code>
+* <code>toc_rows = TOC_Row1[1] / 16</code> (varies with the number of clips)
+* <code>Row[0][2] = 2</code> distinguishes this subtype from GXT (where <code>Row[0][2] = 1</code>)
+Observed values:
+{| class="wikitable"
+! File !! Row[0][1] !! Row[1][1] !! toc_rows !! sect0_start
+|-
+| en04_boar_mot || 4 || 0x40 || 4 || 0x80
+|-
+| en01_beetle_mot || 7 || 0x50 || 5 || 0x90
+|-
+| en03_flower_mot || 7 || 0x50 || 5 || 0x90
+|-
+| en05_octopus_mot || 7 || 0x50 || 5 || 0x90
+|-
+| en06_dragon_mot || 7 || 0x50 || 5 || 0x90
+|-
+| en07_kouchou_mot || 7 || 0x50 || 5 || 0x90
+|-
+| en00_oak_mot || 8 || 0x60 || 6 || 0xA0
+|-
+| en02_golem_mot || 8 || 0x60 || 6 || 0xA0
+|}
+=== Files with TMD0 (num_sections = 4) — TOC 3 rows × 16 bytes ===
+  Row 0:  [0,  1,  1,  16]
+  Row 1:  [0,  1,  1,  ...]   (TBD)
+  Row 2:  [0,  32, TMD0_block_size, 0]
+* <code>sect0_start = toc_offset + 0x30 = 0x80</code> for n=4
+=== Files with TMD0 (num_sections = 5) — TOC 4 rows × 16 bytes ===
+  Row 0..3: similar pattern (TBD)
+* <code>sect0_start = toc_offset + 0x40 = 0xA0</code> for n=5
+=== n=2 files (scene data) — TOC 5 rows × 16 bytes (myroom files) ===
+  sect0_start = toc_offset + TOC_Row1[1] = 0x30 + 0x50 = 0x80
+The n=2 scene TOC has a different structure: 8 offsets followed by 8 sizes (all u32), describing sub-blocks of the scene data.
+  Offsets (8 × u32):  positions relative to sect0_start of each sub-block
+  Sizes   (8 × u32):  size of each sub-block (last may be 0 = end)
+Example myroom_00.cat (TOC at 0x30, <code>sect0_start</code> at 0x80):
+{| class="wikitable"
+! Slot !! Relative offset !! Size !! Description
+|-
+| 0 || 0x0000 || 0x0048 || Scene header (ver. + name)
+|-
+| 1 || 0x0050 || 0x0194 || Sub-block 1
+|-
+| 2 || 0x00A0 || 0x080E || Sub-block 2 (objects)
+|-
+| 3 || 0x0240 || 0x02A2 || Sub-block 3
+|-
+| 4 || 0x0A50 || 0x0074 || Sub-block 4
+|-
+| 5 || 0x0D00 || 0x0034 || Sub-block 5
+|-
+| 6 || 0x0D80 || 0x0788 || Sub-block 6
+|-
+| 7 || 0x0DC0 || 0x0000 || (empty / end)
+|}
+Sub-blocks are aligned to 16 bytes.
+=== n=2 files (GXT) — variable-length TOC (font files) ===
+  sect0_start = toc_offset + TOC_Row1[1]
+    main_font:  TOC_Row1[1] = 0x40, sect0_start = 0x70 (toc_rows = 4)
+    staff_font: TOC_Row1[1] = 0x50, sect0_start = 0x80 (toc_rows = 5)
+TOC Row 0 structure: <code>[0, count, 9, 0x10]</code> (field[2]=9 distinguishes from n=3 GXT where field[2]=1 and TMO0 where field[2]=2).
+These files have '''GXT in sect0''' and '''name table in sect1''', no scene data. After the GXT block there is font metric data (character width table, raw bytes without sub-header) filling the rest of sect0.
+=== n=2 files (raw config) — TOC 2 rows (script/bootstrap.cat) ===
+  sect0_start = toc_offset + TOC_Row1[1] = 0x30 + 0x20 = 0x50 (toc_rows = 2)
+TOC Row 0: <code>[0, 1, 9, 0x10]</code> (field[2]=9, same as font/). TOC Row 1: <code>[0, 0x20, 0x44, 0]</code>, so sect0_start=0x50, sect0_data_size=0x44=68 bytes.
+These files have '''raw config data in sect0''' and '''name table in sect1'''. No GXT or structured scene data. The first u32 of sect0 is NOT section_type=0.
+Example script/bootstrap.cat (file_size=0xF0):
+{| class="wikitable"
+! Field !! Offset !! Value !! Notes
+|-
+| count || sect0+0 || 3 || Number of records (TBD)
+|-
+| floats || sect0+4 || 1.0, 1.0, 1.0 || float32[3] (scale/ratio?)
+|-
+| ints+floats || sect0+0x10.. || 90, 10, 2.0, 2.0, 2.0, … || Game parameters (TBD)
+|}
+Name table: 1 entry = '''GAMESTATUS'''.
+----
+== 4. Section 0 — Primary data block ==
+Starts at <code>sect0_start = toc_offset + (num_sections − 1) × 16</code>.
+Data type varies by file:
+{| class="wikitable"
+! num_sections !! Magic at sect0_start !! Type !! Directory
+|-
+| 2 scene || (none / sect type 0) || Direct scene data || bg/
+|-
+| 2 GXT || GXT\0 (0x47585400) || GXT + font metrics || font/
+|-
+| 2 config || 0x00000003 (u32=3) || Raw config (GAMESTATUS) || script/
+|-
+| 3 normal || GXT\0 (0x47585400) || Single GXT v3 || bg/
+|-
+| 3 multi-GXT || (index block) || Index + N sub-GXTs || bg/
+|-
+| 3 TMO0 || tmo0 (0x306F6D74) || TMO0 (enemy animation) || enemy/
+|-
+| 4 GXT || tmd0 (0x30646D74) || TMD0 (3D mesh) || chara/, bg/
+|-
+| 4 TMO || tmo0 (0x306F6D74) || TMO0 (animation) || ttt_motion/
+|-
+| 5 || tmd0 (0x30646D74) || TMD0 (3D mesh) || chara/
+|-
+| 6 (ch00–05) || tmd0 (0x30646D74) || TMD0 (3D mesh) || chara/
+|-
+| 6 (ch06+) || raw float (0xC1xxxxxx) || Raw data (TBD) || chara/
+|}
+'''Crash pattern: entries_end = file_size'''
+In ALL CAT files, the name table is the last section and its entries fill the file exactly: <code>name_table_start + 0x30 + entry_count × 0x20 = file_size</code>. There are no bytes after the last entry. An extractor that tries to read a sentinel or terminator after the last entry fails with:
+  unpack_from requires a buffer of at least N+4 bytes … (actual buffer size is N)
+Files where this manifested: staff_font.cat (n=2 GXT, file_size=0x200540), script/bootstrap.cat (n=2 config, file_size=0xF0).
+'''Rule:''' never read past the last entry of the name table.
+'''Note on n=6:''' <code>sect0_start = 0xB0</code>, not 0xC0. The TOC has 4 rows (not 5). Reading from 0xC0 produces the incorrect magic 0xC1xxxxxx (TMD0 data at offset +0x10).
+'''Note on enemy mot.cat files:''' these are n=3, with TMO0 magic in sect0. <code>sect0_start</code> is NOT fixed (0x60), it depends on <code>TOC_Row1[1]</code> — see value table in Section 3. Identifier: <code>TOC_Row0[2]=2</code> (vs 1 for GXT).
+To detect the multi-GXT case without attempting to read the magic: check <code>TOC_Row0[1] > 1</code>.
+=== GXT v3 — Standard sub-block (num_sections = 3, gxt_sub_count = 1) ===
+The GXT block is a standard PS Vita GXT v3 (magic <code>47 58 54 00</code>). Starts directly at <code>sect0_start</code>.
+==== GXT Header (0x20 bytes) ====
+<pre>
+struct GxtHeader {                     // 8 × u32 = 0x20 bytes
+    uint32_t magic;        // 0x00545847 ("GXT\0" LE)
+    uint32_t version;      // 0x10000003
+    uint32_t num_textures; // textures in this block
+    uint32_t header_size;  // 0x20 + num_textures × 0x20  (offset to start of data)
+    uint32_t data_size;    // size of data region (no header or descriptors)
+    uint32_t num_p4_tex;   // 0
+    uint32_t num_p8_tex;   // 0
+    uint32_t pad;          // 0
+};
+</pre>
+<code>header_size = 0x20 + num_textures × 0x20</code>. For 1 texture: <code>header_size = 0x40</code>. Texture data starts at <code>GXT_block_start + header_size</code>.
+==== Texture descriptor (0x20 bytes per texture, at GXT_start + 0x20) ====
+<pre>
+struct GxtTexture {                    // 0x20 bytes
+    uint32_t data_offset;    // +0x00  offset within data region
+    uint32_t data_size;      // +0x04
+    uint32_t palette_index;  // +0x08  0xFFFFFFFF = no palette
+    uint32_t flags;          // +0x0C
+    uint32_t type;           // +0x10  platform/layout flags
+    uint32_t base_level_size;// +0x14
+    uint16_t width;          // +0x18
+    uint16_t height;         // +0x1A
+    uint32_t tex_format;     // +0x1C  SCE_GXM_TEXTURE_FORMAT_*
+};
+</pre>
+=== GXT v3 — Multi-GXT (num_sections = 3, gxt_sub_count > 1) ===
+Only observed file: select_map_tex.cat (31 GXT sub-blocks, 512×512 each).
+<code>sect0</code> has three parts:
+  [sect0_start .. first_GXT_start − 1]  Index block (0xF0 bytes in the 31-texture case)
+  [first_GXT_start ..]                  N GXT sub-blocks, one per texture, uniformly spaced
+<code>first_GXT_start = toc_offset + TOC_Row1[1]</code>
+==== Index block (observed structure for N = 31) ====
+  Part A:  28 × {u16 a, u16 b}  (112 bytes) — TBD (possibly UI coords per entry)
+  Part B:  N × u32              (N × 4 bytes) — size of each GXT sub-block
+           u32 = 0              — null terminator
+In select_map_tex.cat: Part A has 28 entries with <code>a = 464..2192</code> (step +64) and <code>b = 6..60</code> (step +2). Part B has 31 entries of 0x00020040 each.
+==== Individual GXT sub-block ====
+Each sub-block is an independent GXT v3 with exactly 1 texture:
+  GxtHeader  (0x20 bytes, header_size = 0x40, data_size = 0x20000)
+  GxtTexture (0x20 bytes, w = 512, h = 512, fmt = 0x1)
+  Data       (0x20000 bytes)
+  Total:     0x20040 bytes per sub-block
+The N sub-blocks are contiguous with no padding between them.
+=== TMD0 (num_sections ≥ 4, mesh files) ===
+Block starts with magic <code>74 6D 64 30</code> ('''tmd0''', bytes in file). Contains 3D mesh data (vertices, triangles, materials). Internal structure pending documentation (TBD).
+=== TMO0 (animation files: ttt_motion/ with n=4, enemy mot.cat with n=3) ===
+Block starts with magic <code>74 6D 6F 30</code> ('''tmo0''', bytes in file). Third byte is <code>6F</code> ('o') instead of <code>64</code> ('d') from TMD0 — different format.
+Appears in two contexts:
+* '''n=4''' (ttt_motion mot.cat): sect0_start=0x80, standard formula.
+* '''n=3''' (enemy mot.cat): sect0_start variable (0x80/0x90/0xA0) based on <code>TOC_Row1[1]</code>.
+==== TMO0 Header (0x40 bytes) ====
+  [+0x00] u32  magic        = 0x306F6D74  ("tmo0")
+  [+0x04] u32  header_size  = 0x0C        (size of fixed sub-header)
+  [+0x08] u32  unk          = 0 or 1      (varies: 0 in en01_beetle, en02_golem; 1 in others)
+  [+0x0C] u32  unk          = 1           (constant)
+  [+0x10] u32  track_count                (varies: 272, 640… — animation track count)
+  [+0x14..0x23]             = 0           (padding)
+  [+0x24] u32  data_offset  = 0x40        (offset to data block from start of TMO0)
+  [+0x28] u32  unk_count_a                (TBD)
+  [+0x2C] u32  unk_count_b                (TBD)
+  [+0x30] u32  unk_count_c                (TBD)
+  [+0x34] u32  unk_count_d                (TBD)
+  [+0x38..0x3F]             = 0           (padding)
+Animation data starts at <code>tmo0_block_start + 0x40</code>. Internal track structure TBD.
+----
+== 5. Section N−1 — Scene Data ==
+* For n=2: sect0 (starts at <code>sect0_start</code>).
+* For n=3: sect1 (starts at <code>sect1_start</code>).
+* For n=4: sect1 and sect2 (multiple scenes).
+* For n=5: sect1, sect2, sect3 (multiple scenes).
+Each scene data section has its own internal sub-header followed by sub-blocks:
+=== Scene Section Sub-header (~0x10 bytes base) ===
+  [+0x00] u32  section_type      = 0
+  [+0x04] u32  sub_block_count             (number of sub-blocks)
+  [+0x08] u32  count_unk
+  [+0x0C] u32  inner_header_size  = 0x10
+  [+0x10..] u32[sub_block_count]  offsets relative to start of this section
+            (ending in 0 as sentinel or padding)
+            followed by u32[sub_block_count] corresponding sizes
+=== First sub-block — Scene Header ===
+Starts at <code>section_start + offset[0]</code> and contains:
+  1-byte len  +  string   "Ver."
+  u32                     version_number (= 1)
+  u32                     0 (reserved)
+  1-byte len  +  string   <scene name, e.g. "bg01", "myroom00">
+  ...scene object data (see below)
+=== Scene object data ===
+Objects use 1-byte length-prefixed strings and float32 vectors:
+  1-byte len  + string  <object name>
+  float32[3]            position (x, y, z)
+  float32[3]            scale    (sx, sy, sz)  — can be (1,1,1)
+  float32[3]            rotation or size
+  1-byte len  + string  <object type>          e.g. "Box", "WarpOut", "PosWarp"
+  ... additional fields per type
+Observed object types: '''Box''', '''WarpOut''', '''WarpPos''', '''PosWarp''', '''PosRoom''', '''RoomMark''', '''AreaWarp''', '''AppearOut''', '''AreaMenu''', '''RoomPos'''.
+----
+== 6. Last Section — Name Table ==
+Always the last section (index N−1). Size = <code>48 + entry_count × 32</code> bytes.
+=== Name Table Sub-header (48 bytes) ===
+  [+0x00] u32  = 0
+  [+0x04] u32  = 1
+  [+0x08] u32  = 0x0B (11)
+  [+0x0C] u32  inner_header_size = 0x10
+  [+0x10] u32  = 0
+  [+0x14] u32  entry_size = 0x20  (32 bytes per entry)
+  [+0x18] u32  entries_block_size  (entry_count × 32 + 16)
+  [+0x1C] u32  = 0
+  [+0x20] u32  entry_count
+  [+0x24] u32  = 0
+  [+0x28] u32  entry_stride = 0x20
+  [+0x2C] u32  = 0
+=== Entries (entry_count × 32 bytes, null-padded) ===
+Each entry is an ASCII string up to 31 bytes, null-padded to 32.
+'''Background map files (floor and hm_bg files) with n=3:'''
+{| class="wikitable"
+! # !! Name
+|-
+| 0 || MAP
+|-
+| 1 || FIELD
+|-
+| 2 || OBJECT
+|-
+| 3 || EVENT
+|-
+| 4 || CAMERA
+|-
+| 5 || PARAM
+|-
+| 6 || FILTER
+|}
+'''Room files (myroom files) with n=2:'''
+{| class="wikitable"
+! # !! Name
+|-
+| 0 || FIELD
+|-
+| 1 || OBJECT
+|-
+| 2 || EVENT
+|-
+| 3 || CAMERA
+|-
+| 4 || PARAM
+|-
+| 5 || FILTER
+|-
+| 6 || PLACE
+|}
+'''Config files (script/bootstrap.cat) with n=2:'''
+{| class="wikitable"
+! # !! Name
+|-
+| 0 || GAMESTATUS
+|}
+'''Font files (font directory) with n=2:'''
+Pattern {TEX, WIDTH, FILTER} per font set, plus optional BUTTON:
+{| class="wikitable"
+! # !! main_font.cat !! # !! staff_font.cat
+|-
+| 0 || TEX || 0 || TEX
+|-
+| 1 || WIDTH || 1 || WIDTH
+|-
+| 2 || FILTER || 2 || FILTER
+|-
+| 3 || BUTTON || 3 || TEX
+|-
+|   ||   || 4 || WIDTH
+|-
+|   ||   || 5 || FILTER
+|}
+'''Files with TMD0 (floor files) with n ≥ 4 — animation/material names:'''
+{| class="wikitable"
+! # !! Name
+|-
+| 0 || A00_N
+|-
+| 1 || A01_N
+|-
+| 2 || A02_N
+|-
+| … || …
+|-
+| N || ANN_N
+|}
+<code>entry_count</code> varies (e.g. 17 in floor_06.cat, so 17 entries, name table = 0x250 bytes).
+----
+== 7. Observed file types in /bg ==
+{| class="wikitable"
+! Pattern !! num_sections !! sect0 !! Description
+|-
+| floor_NN.cat || 3, 4 or 5 || GXT/TMD0 || Floor scene + texture or mesh
+|-
+| floor_NN_MM.cat || 3 || GXT || Variant (alternative lighting)
+|-
+| hm_bgNN_MM.cat || 3 || GXT || Room scene + texture
+|-
+| hm_bgNN_MM_01.cat || 3 || GXT || Room variant
+|-
+| floor named.cat || 3 or 4 || GXT/TMD0 || Character-specific scenes
+|-
+| myroom_00.cat || 2 || (scene) || Scene data only (no texture)
+|-
+| font/main_font.cat || 2 || GXT || 7 font textures + metrics
+|-
+| font/staff_font.cat || 2 || GXT || 1 staff font texture + metrics
+|-
+| script/bootstrap.cat || 2 || config || Raw game parameters (GAMESTATUS)
+|-
+| myroom00_00.cat || 3 || GXT || Main room + textures
+|-
+| select_map_tex.cat || 3 || multi-GXT || 31 GXT sub-blocks (512×512 each)
+|-
+| chara/ch00_rito.cat || 4 || TMD0 || Character model
+|-
+| chara/ch01_riko.cat || 5 || TMD0 || Character model
+|-
+| chara/chNN.cat || 6 || TMD0 || Full character model
+|-
+| enemy mot.cat || 3 || TMO0 || Enemy animation; variable sect0_start
+|-
+| ttt_motion mot.cat || 4 || TMO0 || Touch mode animation (ttt)
+|-
+| shader/initLoad.cat || 1 || GXP/nested || num_sections=1, toc_offset=0x40, 5 entries (float data, 2 nested CATs with 126+106 GXP shaders, BSA0, raw)
+|-
+| script/scenario/script_help.cat || — || filename || version=3 — 8 hp_NNN.bin entries (16 bytes each)
+|-
+| script/scenario/script_dock.cat || — || TAMS || version=3 — 21 TAMS records dc_NNN.bin
+|-
+| script/scenario/script_talk_event.cat || — || TAMS || version=3 — 35 TAMS records
+|-
+| script/scenario/script_NAME.cat || — || TAMS || version=3 — 46/165/270 TAMS records
+|}
+----
+== 8. Parsing formulas ==
+<pre>
+# Main header offsets
+toc_offset   = 16 + num_sections * 16
+# For n=3: read sect0_start directly from the TOC (don't compute)
+#   sect0_start = toc_offset + u32(data, toc_offset + 20)  # TOC_Row1[1]
+#   - GXT:  TOC_Row1[1] = 0x20 -> sect0_start = 0x60
+#   - TMO0: TOC_Row1[1] varies -> sect0_start = 0x80, 0x90, or 0xA0
+# For n>=4: use the standard formula
+toc_rows     = min(num_sections - 1, 4)   # capped at 4 for n>=5
+sect0_start  = toc_offset + toc_rows * 16  # ONLY for n>=4
+# Universal for n=3 (replaces the previous line for that case):
+if num_sections == 3:
+    toc_row1_field1 = u32(data, toc_offset + 16 + 4)   # TOC_Row1[1]
+    sect0_start     = toc_offset + toc_row1_field1
+# For num_sections == 2 (scene data or GXT):
+sect1_start  = u32(header, 0x10)        # name table start
+sect0_size   = u32(header, 0x14)        # == sect1_start - toc_offset
+sect1_size   = u32(header, 0x18)        # name table size
+# Distinguish subtype: read magic at sect0_start
+#   GXT\0 (0x00545847) -> font file (GXT + raw font metrics, no scene data)
+#   other              -> scene data (myroom)
+# IMPORTANT: for n=2 GXT, do NOT read anything after the last name table entry
+#   (entries_end = sect1_start + sect1_size = file_size exactly)
+# For num_sections == 3 (with GXT):
+sect1_start  = u32(header, 0x10)        # scene data
+sect2_start  = u32(header, 0x14)        # name table
+sect0_size   = u32(header, 0x18)        # == sect1_start - sect0_start
+sect1_size   = u32(header, 0x1C)        # == sect2_start - sect1_start
+sect2_size   = u32(header, 0x20)        # name table size
+# For num_sections == 4 (with TMD0):
+sect1_start  = u32(header, 0x10)
+sect2_start  = u32(header, 0x14)
+sect3_start  = u32(header, 0x18)        # name table
+sect0_size   = u32(header, 0x1C)        # == sect1_start - sect0_start
+sect1_size   = u32(header, 0x20)
+sect2_size   = u32(header, 0x24)
+sect3_size   = u32(header, 0x28)        # name table size
+# For num_sections == 5 (with TMD0):
+sect1_start  = u32(header, 0x10)
+sect2_start  = u32(header, 0x14)
+sect3_start  = u32(header, 0x18)
+sect4_start  = u32(header, 0x1C)        # name table
+sect0_size   = u32(header, 0x20)        # == sect1_start - toc_offset
+sect1_size   = u32(header, 0x24)
+sect2_size   = u32(header, 0x28)
+sect3_size   = u32(header, 0x2C)
+sect4_size   = u32(header, 0x30)        # name table size
+# For num_sections == 6 (full character):
+sect1_start  = u32(header, 0x10)
+sect2_start  = u32(header, 0x14)
+sect3_start  = u32(header, 0x18)
+sect4_start  = u32(header, 0x1C)
+sect5_start  = u32(header, 0x20)        # name table
+sect0_size   = u32(header, 0x24)        # == sect1_start - toc_offset
+sect1_size   = u32(header, 0x28)
+sect2_size   = u32(header, 0x2C)
+sect3_size   = u32(header, 0x30)
+sect4_size   = u32(header, 0x34)
+sect5_size   = u32(header, 0x38)        # name table size
+# General formula (all n>=3):
+# The first (n-1) u32s of Section Info are the starts of sect1..sectN-1.
+# The next u32 is sect0_size = sect1_start - toc_offset.
+# The next (n-1) u32s are the sizes of sect1..sectN-1.
+# Then padding (u32=0) and counter fields (TBD for n>=4).
+# Detect sect0 variant:
+toc_row0 = [u32(data, toc_offset + i*4) for i in range(4)]
+toc_row1 = [u32(data, toc_offset + 16 + i*4) for i in range(4)]
+gxt_sub_count   = toc_row0[1]                  # 1 = single GXT, >1 = multi-GXT
+first_gxt_start = toc_offset + toc_row1[1]     # absolute offset of first sub-GXT
+magic = u32(data, sect0_start)
+# 0x00545847 ("GXT\0") -> single GXT v3 at sect0_start
+# 0x30646D74 ("tmd0")  -> TMD0 block
+# 0x306F6D74 ("tmo0")  -> TMO0 block (n=4 ttt_motion or n=3 enemy)
+# other (n==2 or multi-GXT) -> direct scene data or multi-GXT index
+# For n=3, distinguish subtype before reading magic:
+toc_row0_field1 = u32(data, toc_offset + 4)       # TOC_Row0[1]  = sub_count / clip_count
+toc_row0_field2 = u32(data, toc_offset + 8)       # TOC_Row0[2]  = 1 (GXT) or 2 (TMO0)
+# field2 == 1 -> GXT (single or multi based on toc_row0_field1)
+# field2 == 2 -> TMO0 (enemy mot.cat)
+# GXT single block (magic at sect0_start):
+gxt_header_size  = u32(data, sect0_start + 0x0C)   # = 0x20 + num_tex*0x20
+gxt_data_size    = u32(data, sect0_start + 0x10)
+gxt_num_textures = u32(data, sect0_start + 0x08)
+# GXT multi-block (gxt_sub_count > 1):
+# index_size = first_gxt_start - sect0_start
+# Index Part B: N x u32 (sizes) + null, at [sect0_start + partA_size:]
+# sub-blocks: [first_gxt_start + i * sub_block_size] for i in range(gxt_sub_count)
+# Name table:
+name_table_start = section_start[num_sections - 1]
+name_entry_count = u32(data, name_table_start + 0x20)
+name_entry_size  = 32
+# entries start at name_table_start + 0x30
+</pre>
+----
+== 9. Pending fields (TBD) ==
+* Exact meaning of the Section Info counters for n=4 and n=5.
+* Full internal structure of TOC rows for n ≥ 4.
+* Full internal structure of the TMD0 block (magic '''tmd0''').
+* Full internal structure of each scene data sub-block.
+* Exact format of each scene object type.
+* Multi-GXT index block Part A: 28 × (u16, u16) — possibly UI coords. The count (28) does not match the total number of sub-blocks (31); relationship not established.
+* Whether multi-GXT files with N ≠ 31 exist, and how Part A varies.
+* Confirmed: files with <code>num_sections = 6</code> exist (character files). The TOC rows formula is corrected to <code>min(n-1, 4)</code> — verified for n=3..6.
+* sect4 in n=6 files: sub_block_count=6, 6 offsets + 6 sizes — content TBD.
+* TMO0: internal animation track structure from offset +0x40 (TBD).
+* TMO0 (n=3): exact meaning of <code>TOC_Row0[1]</code> (anim_clip_count) and how the clip data is encoded in the additional TOC rows (TBD).
+* TMO0 field at +0x08: varies between 0 and 1; exact condition undetermined.
+* sect0 of ch06+ characters (Haruna, Yui, Mea, Mikan, Nemesis) has no '''tmd0''' magic at 0xB0; content TBD — may be a different mesh format or compressed data.
+* Name table in n=6: 50 material/morph entries (e.g. neutral_eye, pleasure_mouth, CHARA_PARAM) — content varies per character.
+* version=3 (script/scenario script files): full internal structure of TAMS records — fields in the body [+0x04..Ends-1], meaning of the optional UTF-16LE field (voice ID? music name?), the condition that distinguishes records with/without that field, and what causes the variation of <code>sizes[i]</code> (0x38 vs 0x4C vs others).
+* script_story_NN.cat and files with a number in the name: they are TAMS story containers (story mode dialogue), but with a completely different index format than version=3. <code>version = 0x0330</code> (816 decimal). See §11.
+----
+== 10. version=3 format — Script Container ==
+'''Note:''' The version=3 format is completely different from version=1. It contains no GXT, TMD0, or scene data. It is a script/text-entry container with its own index system.
+Found in: script/scenario/script_NAME.cat files
+=== Global structure (version=3) ===
+{| class="wikitable"
+! Block !! Contents
+|-
+| Main Header || 16 bytes
+|-
+| Section Info || 1 × 16 bytes
+|-
+| Data block (data_size bytes) || Index Row[0] (16 bytes), Leading zero (4 bytes), offsets[] (entry_count × 4 bytes), sizes[] (entry_count × 4 bytes), ends[] (entry_count × 4 bytes), Entries (variable per type)
+|}
+=== Main Header (version=3) ===
+{| class="wikitable"
+! Offset !! Type !! Name !! Value !! Notes
+|-
+| 0x00 || u32 || version || 3 || Distinguishes from version=1
+|-
+| 0x04 || u32 || num_sections || 1 || Always 1
+|-
+| 0x08 || u32 || reserved || 0 ||
+|-
+| 0x0C || u32 || toc_offset || 0x20 || <code>= 16 + 1 × 16</code>, always fixed
+|}
+=== Section Info (offset 0x10, 16 bytes) ===
+{| class="wikitable"
+! u32[0] !! u32[1] !! u32[2] !! u32[3]
+|-
+| data_size || 5 || entry_count || 0
+|}
+* <code>data_size = file_size − 0x20</code> (full data block size).
+* Field 5 is constant in all observed files.
+* <code>entry_count</code> varies per file (see file table below).
+=== Index Row[0] (at toc_offset = 0x20, 16 bytes) ===
+{| class="wikitable"
+! u32[0] !! u32[1] !! u32[2] !! u32[3]
+|-
+| 1 || entry_count || 5 || 0x10
+|}
+=== Index arrays (starting at offset 0x30) ===
+After Row[0] there is a u32=0 (leading zero), then 3 arrays of <code>entry_count × u32</code>:
+  0x30:  u32 = 0                                  (leading zero, 4 bytes)
+  0x34:  offsets[0..entry_count-1]                (entry_count × 4 bytes)
+         sizes[0..entry_count-1]                  (entry_count × 4 bytes)
+         ends[0..entry_count-1]                   (entry_count × 4 bytes)
+All array values are '''relative to toc_offset'''.
+* <code>offsets[i]</code> — start of entry i. File position: <code>toc_offset + offsets[i]</code>.
+* <code>sizes[i]</code> — TAMS body size (excluding the trailing 16-byte filename).
+* <code>ends[i]</code> — offset (relative to toc_offset) where the body ends and the filename begins: <code>ends[i] = (offsets[i] + sizes[i] + 0xF) & ~0xF</code>
+The total index block is <code>16 + 4 + entry_count × 12</code> bytes. Entries start right after the index: <code>toc_offset + 16 + 4 + entry_count × 12</code>.
+=== Entry types ===
+==== Type 1 — Plain filename (script_help.cat) ====
+Each entry is a 16-byte null-padded ASCII string (binary file name):
+  [+0x00..+0x0F]  filename (16 bytes, null-padded ASCII)
+Example: hp001.bin, hp002.bin, …, hp008.bin.
+==== Type 2 — TAMS record (script_dock.cat and others) ====
+Each entry has a variable-length TAMS body followed by a 16-byte filename:
+  [+0x00]                    u32  magic = 0x534D4154  ("TAMS", bytes: 54 41 4D 53)
+  [+0x04 .. sizes[i]-1]           TAMS body (TBD — see §9 pending fields)
+  [ends[i]-offsets[i] .. +15]     filename (16 bytes, null-padded ASCII)
+The filename is at absolute position <code>toc_offset + ends[i]</code> (= next multiple of 16 after the TAMS body).
+Verified example (script_dock.cat, entry 0):
+* TAMS magic at <code>file+0x130</code> (toc+0x110)
+* <code>sizes[0] = 0x4C</code>, so body ends at <code>file+0x17C</code>
+* filename dc_001.bin at <code>file+0x180</code> (toc+0x160 = <code>ends[0]</code>)
+* Next entry at <code>file+0x190</code> (file+0x180+16)
+=== Observed files ===
+{| class="wikitable"
+! File !! entry_count !! Entry type !! Observed sizes[i]
+|-
+| script_help.cat || 8 || filename || 16 bytes (fixed)
+|-
+| script_dock.cat || 21 || TAMS || 0x38, 0x3E, 0x42, 0x4C (varies)
+|-
+| script_talk_event.cat || 35 || TAMS || TBD
+|-
+| script_adv.cat (approx.) || 46 || TAMS || TBD
+|-
+| script_talk.cat (approx.) || 165 || TAMS || TBD
+|-
+| script_story.cat (approx.) || 270 || TAMS || TBD
+|}
+'''Warning:''' script_story_00.cat and files with a number in the name are '''not''' version=3 format. They have <code>version = 0x0330</code> (816). They are TAMS story-mode dialogue containers with a completely different format. See §11.
+=== Parsing formulas (version=3) ===
+<pre>
+# Verify version before processing
+version     = u32(data, 0x00)
+assert version == 3, f"expected version=3, got {version}"
+# num_sections always 1 for version=3
+toc_offset  = 0x20
+# Section Info at 0x10
+data_size   = u32(data, 0x10)    # = file_size - toc_offset
+# u32(data, 0x14) == 5           (constant)
+entry_count = u32(data, 0x18)
+# Index Row[0] at toc_offset (not needed for basic parsing)
+# u32[0]=1, u32[1]=entry_count, u32[2]=5, u32[3]=0x10
+# Arrays starting at toc_offset + 0x10 + 4  (skip Row[0] and leading zero)
+base = toc_offset + 0x10 + 4
+offsets = [u32(data, base + i*4)                  for i in range(entry_count)]
+sizes   = [u32(data, base + entry_count*4 + i*4)  for i in range(entry_count)]
+ends    = [u32(data, base + entry_count*8 + i*4)  for i in range(entry_count)]
+# Access entry i
+entry_pos  = toc_offset + offsets[i]
+magic      = u32(data, entry_pos)           # 0x534D4154 for TAMS
+filename   = data[toc_offset + ends[i] : toc_offset + ends[i] + 16].rstrip(b'\x00')
+# Integrity check
+assert ends[i] == (offsets[i] + sizes[i] + 0xF) & ~0xF
+# Safe bound: do NOT read past file_size
+assert toc_offset + ends[entry_count-1] + 16 <= len(data)
+</pre>
+----
+== 11. Story TAMS format — Dialogue container (script_story_NN.cat) ==
+'''Note:''' This format is neither CAT version=1 nor version=3. The <code>version</code> field is <code>0x0330</code> (816 decimal). It is a standalone TAMS container with its own index scheme.
+=== Description ===
+Files like script_story_00.cat are containers of TAMS records with Japanese dialogue (UTF-16LE) from story mode. The structure differs from version=3 in two key ways:
+* The '''filename field is 48 bytes''' (0x30), not 16.
+* The '''index has its own structure''' (not the same 3-array system as version=3).
+=== Header (16 bytes) ===
+{| class="wikitable"
+! Offset !! Type !! Value (script_story_00) !! Notes
+|-
+| 0x00 || u32 || 0x00000330 || Format identifier (TBD)
+|-
+| 0x04 || u32 || 0x00001046 || TBD
+|-
+| 0x08 || u32 || 0x00001380 || Total size of index entries (TBD — see note)
+|-
+| 0x0C || u32 || 0x000013B0 || <code>data_start</code> = start of first TAMS body
+|}
+'''Note on header[2]:''' For script_story_00.cat, <code>header[2] = 0x1380</code>. The index occupies from byte 16 up to <code>data_start − 1</code>. Fields [0], [1], and [2] are not fully understood.
+=== Global structure ===
+{| class="wikitable"
+! Block !! Contents
+|-
+| Header || 16 bytes
+|-
+| Index || 65 triplets × 12 bytes — <code>[body_size, fname_start, fname_end]</code> per entry
+|-
+| Sentinel || triplet <code>[0xFFFFFFFF, 0, 0]</code> (12 bytes) + 8 bytes 0x00 padding
+|-
+| Intermediate TAMS block || 0x1080 bytes (see below)
+|-
+| Data (starts at <code>data_start = 0x13B0</code>) || Interleaved: TAMS body[0] (variable bytes), Filename[0] (0x30 bytes, null-padded ASCII), TAMS body[1], Filename[1], …
+|}
+=== Index — Triplets [body_size, fname_start, fname_end] ===
+Each index entry has 3 u32 (12 bytes):
+{| class="wikitable"
+! Field !! Description
+|-
+| body_size || TAMS body size (without the 0x30-byte filename)
+|-
+| fname_start || Absolute file offset where the filename starts
+|-
+| fname_end || <code>fname_start + 0x30</code> (always)
+|}
+Verified relationships (10 entries from script_story_00.cat):
+  fname_start[i] = (data_start_or_fname_end[i-1] + body_size[i] + 0xF) & ~0xF
+  fname_end[i]   = fname_start[i] + 0x30
+  body_start[i]  = fname_end[i-1]          (for i > 0)
+  body_start[0]  = data_start = header[3]
+Verified values (script_story_00.cat, <code>data_start = 0x13B0</code>):
+{| class="wikitable"
+! i !! body_size !! body_start !! fname_start !! fname_end
+|-
+| 0 || 0x125C || 0x13B0 || 0x2610 || 0x2640
+|-
+| 1 || 0x0C6C || 0x2640 || 0x32B0 || 0x32E0
+|-
+| 2 || 0x086C || 0x32E0 || 0x3B50 || 0x3B80
+|-
+| 3 || 0x0B6C || 0x3B80 || 0x46F0 || 0x4720
+|-
+| 4 || 0x0AB8 || 0x4720 || 0x51E0 || 0x5210
+|-
+| 5 || 0x0870 || 0x5210 || 0x5A80 || 0x5AB0
+|}
+The index ends with a sentinel: a 12-byte triplet <code>FF FF FF FF 00 00 00 00 00 00 00 00</code> (body_size=0xFFFFFFFF, fname_start=0, fname_end=0) followed by 8 bytes of padding <code>00 00 00 00 00 00 00 00</code>. Total sentinel = 20 bytes. The sentinel in script_story_00.cat is at offset <code>0x31C</code> (<code>= 0x10 + 65 × 12</code>).
+=== Filename format (0x30 bytes) ===
+48 bytes null-padded ASCII. Observed examples:
+  "script_sto_00_000_a_st_00_demo.bin"  (+ \0 padding up to 48 bytes)
+  "script_sto_00_000_c_ed_00_demo.bin"
+  "script_sto_00_000_d_no_00_demo.bin"
+=== Intermediate TAMS block (offset 0x330 .. 0x13AF, size 0x1080) ===
+Immediately after the sentinel+padding there is a 4232-byte TAMS block that precedes the index data. Verified values:
+{| class="wikitable"
+! Offset !! Type !! Value !! Notes
+|-
+| +0x00 || u32 || 0x534D4154 || TAMS magic
+|-
+| +0x04 || u16 || 0x0002 || TBD
+|-
+| +0x06 || u16 || 0x00A8 || TBD
+|-
+| +0x08 || u32 || 0x0000001A || 26 — TBD (count of something)
+|-
+| +0x0C || u16[26] || (various) || First u16 offset array — TBD
+|-
+| +0x44 || … || … || Second u16 array + inline UTF-16LE Japanese text (TBD)
+|}
+The block contains inline Japanese UTF-16LE text (the first array's values point to text within the block itself, offset relative to <code>block_start = 0x330</code>). Full internal structure TBD.
+=== TAMS body ===
+Same TAMS magic (0x534D4154) as version=3 records, but with a different internal structure (larger, includes full dialogue text in UTF-16LE). Internal structure TBD.
+=== TBD fields ===
+* Exact meaning of <code>header[0]</code> (0x0330), <code>header[1]</code> (0x1046), and <code>header[2]</code> (0x1380).
+* Total number of entries verified: '''65''' (script_story_00.cat). Pending: whether it varies per file.
+* Internal structure of the intermediate TAMS block (0x1080 bytes).
+* Internal structure of the TAMS body in this format (more complex than in version=3).
+* Whether all script_story_NN.cat files share the same header[0/1] or vary per file.
