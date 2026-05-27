@@ -6,12 +6,11 @@ Current status: experimental, expect things to change.
 
 ----
 
-== Index ==
+## Index
 
 * [[.CAT Format]] — game asset container
 
 ----
-
-== Disclaimer ==
+## Disclaimer
 
 Preservation and study project. No game assets or binaries are distributed.
